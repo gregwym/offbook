@@ -208,7 +208,12 @@ func FileRows(ctx context.Context, tx *gorm.DB, uid int64, ids []int64, category
 		return nil
 	}
 	return tx.WithContext(ctx).Model(&model.Transaction{}).Where("user_id = ? AND id IN ?", uid, ids).
-		Updates(map[string]any{"category_id": category, "categorization_method": method, "categorization_rule_id": nil}).Error
+		Updates(map[string]any{
+			"category_id": category, "categorization_method": method, "categorization_rule_id": nil,
+			// A guessed or followed category never guesses an asset; a row
+			// leaving Fixed assets no longer points at one (#1243).
+			"fixed_asset_account_id": gorm.Expr("CASE WHEN category_id IS NOT DISTINCT FROM ? THEN fixed_asset_account_id ELSE NULL END", category),
+		}).Error
 }
 
 // Rows lists the unsettled transactions outside hidden accounts. With everything also those that a

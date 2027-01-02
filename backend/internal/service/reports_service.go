@@ -296,7 +296,7 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 	out.HistoryFrom, out.FlowsFrom = dateOrNil(history), dateOrNil(flows)
 	var other outflowAcc
 	if outflowsFit(filter) {
-		days, err := s.repo.PrincipalPaidDays(ctx, book, from, to, repository.LoanFilter{AccountIDs: filter.AccountIDs})
+		days, err := s.repo.OutflowDays(ctx, book, from, to, repository.OutflowFilter{AccountIDs: filter.AccountIDs})
 		if err != nil {
 			return nil, err
 		}
@@ -306,8 +306,8 @@ func (s *DashboardService) ReportsSummary(ctx context.Context, book repository.B
 				b.other.add(day)
 			}
 		}
-		if len(days) > 0 {
-			out.PrincipalPaid, out.PrincipalPaidComplete = new(other.total.String()), new(!other.partial)
+		if other.loanPresent {
+			out.PrincipalPaid, out.PrincipalPaidComplete = new(other.loanTotal.String()), new(other.loanComplete)
 		}
 	}
 	out.OtherOutflows = other.list()
@@ -547,7 +547,7 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 	listed, rest := book, book
 	listed.Balances, rest.Balances = book.Listed, book.ReportsOnlyAccounts()
 	if direction == ReportPrincipal {
-		loans, err := outflowLoans(q.GroupKey, q.Filter.AccountIDs)
+		outflow, err := parseOutflowFilter(q.GroupKey, q.Filter.AccountIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -555,7 +555,7 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 		if err != nil {
 			return nil, err
 		}
-		rows, total, amount, err := s.repo.PrincipalPaidTransactions(ctx, listed, from, to, loans, limit, q.Offset)
+		rows, total, amount, err := s.repo.OutflowTransactions(ctx, listed, from, to, outflow, limit, q.Offset)
 		if err != nil {
 			return nil, err
 		}
@@ -565,7 +565,7 @@ func (s *DashboardService) ReportsTransactions(ctx context.Context, book reposit
 			Limit: limit, Offset: q.Offset, AmountTotal: amount.String(),
 		}
 		if !rest.Balances.Empty() {
-			unlisted, err := s.repo.PrincipalPaid(ctx, rest, from, to, loans)
+			unlisted, err := s.repo.OutflowTotal(ctx, rest, from, to, outflow)
 			if err != nil {
 				return nil, err
 			}

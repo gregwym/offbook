@@ -2,8 +2,8 @@ package service_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -180,6 +180,28 @@ func otherOutflow(rows []service.OtherOutflow, key string) (string, bool) {
 
 func ptr[T any](v T) *T { return &v }
 
+// sameJSON compares two values by their JSON form, so pointer fields such as
+// OtherOutflowShare.AssetID compare by the id they point at.
+func sameJSON(a, b any) bool {
+	x, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	y, err := json.Marshal(b)
+	if err != nil {
+		return false
+	}
+	return string(x) == string(y)
+}
+
+func shareNames(row service.OtherOutflow) []string {
+	names := make([]string, 0, len(row.Shares))
+	for _, sh := range row.Shares {
+		names = append(names, sh.Name+"="+sh.Amount)
+	}
+	return names
+}
+
 // Acceptance 1, 4, and the example: a fixed asset with its value and date, no
 // attached loan shows only its value, one loan of 300,000 against a value of
 // 500,000 gives equity 200,000 and 60%, and a loan over the value gives
@@ -306,7 +328,7 @@ func TestFixedAsset_UpdateValuePastDateChangesOnlyNetWorth(t *testing.T) {
 	if afterReport.Income != beforeReport.Income || afterReport.Spending != beforeReport.Spending || afterReport.Net != beforeReport.Net {
 		t.Errorf("value update changed report flows: before %+v after %+v", beforeReport, afterReport)
 	}
-	if fmt.Sprint(afterReport.OtherOutflows) != fmt.Sprint(beforeReport.OtherOutflows) {
+	if !sameJSON(afterReport.OtherOutflows, beforeReport.OtherOutflows) {
 		t.Errorf("other outflows changed: before %+v after %+v", beforeReport.OtherOutflows, afterReport.OtherOutflows)
 	}
 	if key, ok := otherOutflow(afterReport.OtherOutflows, service.OutflowFixedAssets); !ok || key != "1000" {
@@ -316,7 +338,7 @@ func TestFixedAsset_UpdateValuePastDateChangesOnlyNetWorth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(afterFlow) != fmt.Sprint(beforeFlow) {
+	if !sameJSON(afterFlow, beforeFlow) {
 		t.Errorf("cash flow changed: before %+v after %+v", beforeFlow, afterFlow)
 	}
 	afterWorth, err := e.dash.NetWorth(ctx, book, span)
@@ -501,12 +523,37 @@ func TestFixedAsset_AttachingExistingLoanKeepsPastOutflowsAndNet(t *testing.T) {
 	if afterReport.Income != beforeReport.Income || afterReport.Spending != beforeReport.Spending || afterReport.Net != beforeReport.Net {
 		t.Errorf("report changed after attaching: before %+v after %+v", beforeReport, afterReport)
 	}
-	if fmt.Sprint(afterReport.OtherOutflows) != fmt.Sprint(beforeReport.OtherOutflows) {
-		t.Errorf("other outflows changed after attaching: before %+v after %+v", beforeReport.OtherOutflows, afterReport.OtherOutflows)
+	if len(beforeReport.OtherOutflows) != 1 || !sameJSON(shareNames(beforeReport.OtherOutflows[0]), []string{"Other fixed assets=900"}) {
+		t.Errorf("before attaching fixed assets shares = %+v, want Other fixed assets=900", beforeReport.OtherOutflows)
+	}
+	if len(afterReport.OtherOutflows) != 1 {
+		t.Fatalf("other outflows after attaching = %+v, want Fixed assets only", afterReport.OtherOutflows)
+	}
+	if a, b := afterReport.OtherOutflows[0], beforeReport.OtherOutflows[0]; a.Key != b.Key || a.Amount != b.Amount || a.Complete != b.Complete {
+		t.Errorf("other outflow total changed after attaching: before %+v after %+v", b, a)
+	}
+	if got := afterReport.OtherOutflows[0].Shares; len(got) != 1 || got[0].AssetID == nil || *got[0].AssetID != home.ID || got[0].Name != "Home" || got[0].Amount != "900" {
+		t.Errorf("after attaching shares = %+v, want Home=900", got)
 	}
 	for i := range beforeReport.Trend {
-		if fmt.Sprint(afterReport.Trend[i]) != fmt.Sprint(beforeReport.Trend[i]) {
-			t.Errorf("trend month %d changed: before %+v after %+v", i, beforeReport.Trend[i], afterReport.Trend[i])
+		b, a := beforeReport.Trend[i], afterReport.Trend[i]
+		if a.From != b.From || a.To != b.To || a.Income != b.Income || a.Spending != b.Spending || a.Net != b.Net || a.IncomeComplete != b.IncomeComplete || a.SpendingComplete != b.SpendingComplete || !sameJSON(a.Parts, b.Parts) {
+			t.Errorf("trend month %d changed: before %+v after %+v", i, b, a)
+		}
+		if len(a.OtherOutflows) != len(b.OtherOutflows) {
+			t.Errorf("trend month %d outflows = %+v, want same kinds as %+v", i, a.OtherOutflows, b.OtherOutflows)
+			continue
+		}
+		for j := range b.OtherOutflows {
+			if x, y := a.OtherOutflows[j], b.OtherOutflows[j]; x.Key != y.Key || x.Amount != y.Amount || x.Complete != y.Complete {
+				t.Errorf("trend month %d outflow total changed: before %+v after %+v", i, y, x)
+			}
+			shares := a.OtherOutflows[j].Shares
+			if y := b.OtherOutflows[j]; y.Key == service.OutflowFixedAssets {
+				if len(shares) != 1 || shares[0].AssetID == nil || *shares[0].AssetID != home.ID || shares[0].Name != "Home" || shares[0].Amount != y.Amount {
+					t.Errorf("trend month %d shares = %+v, want Home=%s", i, shares, y.Amount)
+				}
+			}
 		}
 	}
 	if len(afterWorth) != len(beforeWorth) {
@@ -842,8 +889,20 @@ func TestFixedAsset_DeleteReturnsLoansToNotAdded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(afterReport.OtherOutflows) != fmt.Sprint(beforeReport.OtherOutflows) {
-		t.Errorf("past outflows changed after delete: %+v -> %+v", beforeReport.OtherOutflows, afterReport.OtherOutflows)
+	if afterReport.Income != beforeReport.Income || afterReport.Spending != beforeReport.Spending || afterReport.Net != beforeReport.Net {
+		t.Errorf("totals changed after delete: before %+v after %+v", beforeReport, afterReport)
+	}
+	if len(afterReport.OtherOutflows) != 1 || len(beforeReport.OtherOutflows) != 1 {
+		t.Fatalf("other outflows before %+v after %+v, want Fixed assets only", beforeReport.OtherOutflows, afterReport.OtherOutflows)
+	}
+	if a, b := afterReport.OtherOutflows[0], beforeReport.OtherOutflows[0]; a.Key != b.Key || a.Amount != b.Amount || a.Complete != b.Complete {
+		t.Errorf("fixed assets total changed after delete: %+v -> %+v", b, a)
+	}
+	if got := afterReport.OtherOutflows[0].Shares; len(got) != 1 || got[0].Key != service.OutflowOtherKey || got[0].AssetID != nil || got[0].Name != service.OutflowOtherName || got[0].Amount != "500" {
+		t.Errorf("after delete shares = %+v, want Other fixed assets=500", got)
+	}
+	if got := beforeReport.OtherOutflows[0].Shares; len(got) != 1 || got[0].AssetID == nil || *got[0].AssetID != home.ID || got[0].Name != "Home" || got[0].Amount != "500" {
+		t.Errorf("before delete shares = %+v, want Home=500", got)
 	}
 	afterWorth, err := e.dash.NetWorth(ctx, book, service.Span{From: monthStart, To: monthStart.AddDate(0, 5, 0), Every: service.EveryMonth})
 	if err != nil {

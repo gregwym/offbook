@@ -67,6 +67,8 @@ type CreateTransactionInput struct {
 	// TotalCost is what a single-sided inflow of units cost in total, in the
 	// owner's primary currency (#1261).
 	TotalCost *decimal.Decimal
+	// FixedAssetAccountID is the asset a Fixed assets payment bought (#1243).
+	FixedAssetAccountID *int64
 }
 
 // UpdateTransactionInput is a sparse patch. Moving a row to an account in
@@ -96,6 +98,11 @@ type UpdateTransactionInput struct {
 	// nil leaves it alone. ClearTotalCost removes a filled cost.
 	TotalCost      *decimal.Decimal
 	ClearTotalCost bool
+	// FixedAssetAccountID sets the asset a payment in the Fixed assets category
+	// bought; nil leaves it alone, ClearFixedAssetAccountID removes it. A
+	// category outside Fixed assets clears it too (#1243).
+	FixedAssetAccountID      *int64
+	ClearFixedAssetAccountID bool
 }
 
 // TransactionService owns business rules for transactions.
@@ -198,9 +205,23 @@ func (s *TransactionService) newTransaction(ctx context.Context, userID int64, i
 	}); err != nil {
 		return nil, err
 	}
+	inFixed := false
 	if in.CategoryID != nil {
 		if err := s.assertCategoryExists(ctx, userID, *in.CategoryID); err != nil {
 			return nil, err
+		}
+		var err error
+		if inFixed, err = s.categoryIsFixedAssets(ctx, userID, *in.CategoryID); err != nil {
+			return nil, err
+		}
+	}
+	if in.FixedAssetAccountID != nil {
+		if err := s.validateTransactionFixedAsset(ctx, userID, *in.FixedAssetAccountID); err != nil {
+			return nil, err
+		}
+		if inFixed {
+			asset := *in.FixedAssetAccountID
+			t.FixedAssetAccountID = &asset
 		}
 	}
 	if t.Kind == model.KindOpeningBalance {
@@ -578,6 +599,31 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 		t.CategorizationMethod = &method
 		t.CategorizationRuleID = nil
 	}
+	inFixed := false
+	if t.CategoryID != nil {
+		var err error
+		if inFixed, err = s.categoryIsFixedAssets(ctx, userID, *t.CategoryID); err != nil {
+			return nil, err
+		}
+	}
+	switch {
+	case in.ClearFixedAssetAccountID:
+		t.FixedAssetAccountID = nil
+	case in.FixedAssetAccountID != nil:
+		if err := s.validateTransactionFixedAsset(ctx, userID, *in.FixedAssetAccountID); err != nil {
+			return nil, err
+		}
+		if inFixed {
+			asset := *in.FixedAssetAccountID
+			t.FixedAssetAccountID = &asset
+		} else {
+			t.FixedAssetAccountID = nil
+		}
+	case !inFixed:
+		// A category outside Fixed assets has no asset to point at; an older
+		// page that left the field out keeps an existing Fixed assets link.
+		t.FixedAssetAccountID = nil
+	}
 
 	amountChanged := false
 	if in.Amount != nil {
@@ -669,9 +715,10 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 		(trimValue(previous.Description) != trimValue(t.Description) || previous.Amount.IsNegative() != t.Amount.IsNegative())
 	// The day an entry counts from decides which statement it belongs to.
 	categoryChanged := !sameID(t.CategoryID, previous.CategoryID)
+	fixedChanged := !sameID(t.FixedAssetAccountID, previous.FixedAssetAccountID)
 	totalCostChanged := (t.TotalCost == nil) != (previous.TotalCost == nil) ||
 		(t.TotalCost != nil && !t.TotalCost.Equal(*previous.TotalCost))
-	recounted := moved || in.Amount != nil || in.Kind != nil || categoryChanged || totalCostChanged || countedOn(*t) != countedOn(previous)
+	recounted := moved || in.Amount != nil || in.Kind != nil || categoryChanged || fixedChanged || totalCostChanged || countedOn(*t) != countedOn(previous)
 	restated := t.Kind == model.KindOpeningBalance && (!t.Amount.Equal(previous.Amount) || !t.TransactionDate.Equal(previous.TransactionDate))
 
 	var result *model.Transaction
@@ -720,11 +767,16 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 	return result, nil
 }
 
-// SplitInput is one requested split line (#438).
+// SplitInput is one requested split line (#438). FixedAssetAccountID sets the
+// asset a Fixed assets line bought; an omitted field on an older page keeps a
+// link already saved on the matching line, and ClearFixedAssetAccountID
+// removes it (#1243).
 type SplitInput struct {
-	CategoryID *int64
-	Amount     decimal.Decimal
-	Note       *string
+	CategoryID               *int64
+	Amount                   decimal.Decimal
+	Note                     *string
+	FixedAssetAccountID      *int64
+	ClearFixedAssetAccountID bool
 }
 
 // ReplaceSplits sets the category splits of a transaction (#438). Rules: flow
@@ -744,8 +796,14 @@ func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64
 		if len(in) < 2 {
 			return nil, fmt.Errorf("%w: need at least 2 lines", ErrInvalidSplits)
 		}
+		fixedCategories, err := s.fixedAssetsCategories(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		old := append([]model.TransactionSplit(nil), t.Splits...)
+		usedOld := make([]bool, len(old))
 		sum := decimal.Zero
-		for _, l := range in {
+		for i, l := range in {
 			if l.Amount.IsZero() || l.Amount.Sign() != t.Amount.Sign() {
 				return nil, fmt.Errorf("%w: each line must be non-zero with the same sign as the transaction", ErrInvalidSplits)
 			}
@@ -754,8 +812,32 @@ func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64
 					return nil, err
 				}
 			}
+			var link *int64
+			if l.FixedAssetAccountID != nil {
+				if err := s.validateTransactionFixedAsset(ctx, userID, *l.FixedAssetAccountID); err != nil {
+					return nil, fmt.Errorf("%w: %w", ErrInvalidSplits, err)
+				}
+			}
+			categoryIsFixed := l.CategoryID != nil && fixedCategories[*l.CategoryID]
+			switch {
+			case l.ClearFixedAssetAccountID:
+				link = nil
+			case l.FixedAssetAccountID != nil:
+				if categoryIsFixed {
+					asset := *l.FixedAssetAccountID
+					link = &asset
+				}
+			case categoryIsFixed:
+				if j := matchOldSplit(old, usedOld, i, l); j >= 0 {
+					usedOld[j] = true
+					if old[j].CategoryID != nil && fixedCategories[*old[j].CategoryID] && old[j].FixedAssetAccountID != nil {
+						asset := *old[j].FixedAssetAccountID
+						link = &asset
+					}
+				}
+			}
 			sum = sum.Add(l.Amount)
-			splits = append(splits, model.TransactionSplit{CategoryID: l.CategoryID, Amount: l.Amount, Note: trimPtr(l.Note)})
+			splits = append(splits, model.TransactionSplit{CategoryID: l.CategoryID, Amount: l.Amount, Note: trimPtr(l.Note), FixedAssetAccountID: link})
 		}
 		if !sum.Equal(t.Amount) {
 			return nil, fmt.Errorf("%w: lines sum to %s but the transaction is %s", ErrInvalidSplits, sum.String(), t.Amount.String())
@@ -768,6 +850,26 @@ func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64
 		return nil, fmt.Errorf("replace splits: %w", err)
 	}
 	return s.Get(ctx, userID, id)
+}
+
+// matchOldSplit finds the saved split line an incoming line without an asset
+// field belongs to: the same category and amount first, then the same category
+// at the same place, then any unconsumed line of the same category.
+func matchOldSplit(old []model.TransactionSplit, used []bool, at int, l SplitInput) int {
+	for j := range old {
+		if !used[j] && sameID(old[j].CategoryID, l.CategoryID) && old[j].Amount.Equal(l.Amount) {
+			return j
+		}
+	}
+	if at < len(old) && !used[at] && sameID(old[at].CategoryID, l.CategoryID) {
+		return at
+	}
+	for j := range old {
+		if !used[j] && sameID(old[j].CategoryID, l.CategoryID) {
+			return j
+		}
+	}
+	return -1
 }
 
 // ErrNoTransactions is returned for an empty id list.
@@ -1000,6 +1102,53 @@ func (s *TransactionService) assertCategoryExists(ctx context.Context, userID, i
 			return ErrInvalidCategory
 		}
 		return err
+	}
+	return nil
+}
+
+// fixedAssetsCategories is the set of live category ids that are Fixed assets
+// or one of its direct subcategories. One catalog read serves a whole write.
+func (s *TransactionService) fixedAssetsCategories(ctx context.Context, userID int64) (map[int64]bool, error) {
+	cats, err := s.categoryRepo.List(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	roots := map[int64]bool{}
+	for i := range cats {
+		if cats[i].Slug == model.FixedAssetsCategorySlug {
+			roots[cats[i].ID] = true
+		}
+	}
+	out := map[int64]bool{}
+	for i := range cats {
+		c := &cats[i]
+		if roots[c.ID] || c.ParentID != nil && roots[*c.ParentID] {
+			out[c.ID] = true
+		}
+	}
+	return out, nil
+}
+
+func (s *TransactionService) categoryIsFixedAssets(ctx context.Context, userID, categoryID int64) (bool, error) {
+	ids, err := s.fixedAssetsCategories(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return ids[categoryID], nil
+}
+
+// validateTransactionFixedAsset applies the same rule as a loan's asset link:
+// the account must be the owner's and a fixed_asset account (#1243).
+func (s *TransactionService) validateTransactionFixedAsset(ctx context.Context, userID, targetID int64) error {
+	t, err := s.accountRepo.GetWithHidden(ctx, userID, targetID)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return ErrInvalidFixedAssetLink
+		}
+		return err
+	}
+	if t.AccountType != "fixed_asset" {
+		return ErrInvalidFixedAssetLink
 	}
 	return nil
 }

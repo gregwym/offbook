@@ -112,10 +112,82 @@ describe('Cash Flow Sankey', () => {
       [['Salary', '5000'], ['Shortfall', '6600']], [['Housing', '2600'], ['Fixed assets', '9000']],
     ])
     expect(shape(summary({ income: '5000', spending: '2600', other_outflows: [fixed('0')], net: '2400', groups }))[1].map(([name]) => name)).toEqual(['Housing', 'Net left'])
-    // Interest added to a loan is spending that took no cash.
+    // Money back from a fixed asset sale or refund runs the other way and is
+    // drawn on the left, but it is not income.
     expect(shape(summary({ income: '5000', spending: '2600', other_outflows: [fixed('-100')], net: '2500', groups }))).toEqual([
+      [['Salary', '5000'], ['Fixed assets refunds', '100']], [['Housing', '2600'], ['Net left', '2500']],
+    ])
+    // Interest added to a loan keeps its label.
+    expect(shape(summary({ income: '5000', spending: '2600', other_outflows: [debt('-100')], net: '2500', groups }))).toEqual([
       [['Salary', '5000'], ['Added to loans', '100']], [['Housing', '2600'], ['Net left', '2500']],
     ])
+  })
+
+  it('expands Fixed assets into its asset shares, merging nothing in the view and summing to the parent', () => {
+    const home = { key: 'fixed_assets:asset:11', asset_id: 11, name: 'Home', amount: '30750', complete: true }
+    const car = { key: 'fixed_assets:asset:12', asset_id: 12, name: 'Car', amount: '15000', complete: true }
+    const other = { key: 'fixed_assets:other', name: 'Other fixed assets', amount: '750', complete: true }
+    const groups = [group('category:1', 'Salary', '60000', '0'), group('category:2', 'Housing', '0', '7600')]
+    const report = summary({
+      income: '60000', spending: '7600', net: '5900', groups,
+      other_outflows: [{ key: 'fixed_assets', name: 'Fixed assets', amount: '46500', complete: true, shares: [home, car, other] }],
+    })
+    const closed = cashFlowSankey(report, null)
+    expect(closed.right).toHaveLength(3)
+    const closedFixed = closed.right.find((node) => node.key === 'outflow:fixed_assets')!
+    expect(closedFixed).toMatchObject({ name: 'Fixed assets', amount: '46500', value: 46500, toggleKey: 'outflow:fixed_assets', expanded: false })
+    expect(closedFixed.children).toBeUndefined()
+    expect(closed.right.reduce((sum, node) => sum + node.value, 0)).toBe(60000)
+
+    const open = cashFlowSankey(report, null, undefined, new Set(['outflow:fixed_assets']))
+    const parent = open.right.find((node) => node.key === 'outflow:fixed_assets')!
+    expect(parent.expanded).toBe(true)
+    expect(parent.value).toBe(46500)
+    expect(parent.children?.map((node) => [node.key, node.name, node.amount, node.value])).toEqual([
+      ['outflow:fixed_assets:asset:11', 'Home', '30750', 30750],
+      ['outflow:fixed_assets:asset:12', 'Car', '15000', 15000],
+      ['outflow:fixed_assets:other', 'Other fixed assets', '750', 750],
+    ])
+    expect(parent.children!.reduce((sum, node) => sum + node.value, 0)).toBe(parent.value)
+    expect(parent.children![0].selection).toMatchObject({
+      key: 'outflow:fixed_assets:asset:11', name: 'Home', amount: '30750', direction: 'principal',
+      groupKey: 'fixed_assets:asset:11', parentKey: 'outflow:fixed_assets', parentSelectionKey: 'outflow:fixed_assets',
+    })
+    expect(parent.children![0].parentRowKey).toBe('outflow:fixed_assets')
+    expect(open.left.reduce((sum, node) => sum + node.value, 0)).toBe(open.right.reduce((sum, node) => sum + node.value, 0))
+
+    // Only Other fixed assets cannot be opened, as before.
+    const onlyOther = summary({
+      income: '60000', spending: '7600', net: '51650', groups,
+      other_outflows: [{ key: 'fixed_assets', name: 'Fixed assets', amount: '750', complete: true, shares: [other] }],
+    })
+    const single = cashFlowSankey(onlyOther, null, undefined, new Set(['outflow:fixed_assets']))
+      .right.find((node) => node.key === 'outflow:fixed_assets')!
+    expect(single.toggleKey).toBeUndefined()
+    expect(single.children).toBeUndefined()
+    expect(single.value).toBe(750)
+  })
+
+  it('draws a refund share on the other side when a parent has shares running both ways', () => {
+    const groups = [group('category:1', 'Salary', '5000', '0'), group('category:2', 'Housing', '0', '2600')]
+    const report = summary({
+      income: '5000', spending: '2600', net: '-22600', groups,
+      other_outflows: [{
+        key: 'fixed_assets', name: 'Fixed assets', amount: '25000', complete: true,
+        shares: [
+          { key: 'fixed_assets:asset:11', asset_id: 11, name: 'Home', amount: '30000', complete: true },
+          { key: 'fixed_assets:asset:12', asset_id: 12, name: 'Car', amount: '-5000', complete: true },
+        ],
+      }],
+    })
+    const sankey = cashFlowSankey(report, null, undefined, new Set(['outflow:fixed_assets']))
+    const parent = sankey.right.find((node) => node.key === 'outflow:fixed_assets')!
+    expect(parent.value).toBe(30000)
+    expect(parent.children?.map((node) => [node.name, node.amount])).toEqual([['Home', '30000']])
+    const refund = sankey.left.find((node) => node.key === 'outflow:fixed_assets:asset:12')!
+    expect(refund).toMatchObject({ name: 'Car refunds', amount: '5000', value: 5000 })
+    expect(refund.selection).toMatchObject({ name: 'Car', amount: '-5000', direction: 'principal', groupKey: 'fixed_assets:asset:12' })
+    expect(sankey.left.reduce((sum, node) => sum + node.value, 0)).toBe(sankey.right.reduce((sum, node) => sum + node.value, 0))
   })
 
   it('counts other outflows as saved in Savings rate', () => {

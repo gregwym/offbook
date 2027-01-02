@@ -414,9 +414,7 @@ func (s *AccountService) Update(ctx context.Context, userID, id int64, in Update
 			if err := repository.NewAccountRepository(tx).Update(ctx, a); err != nil {
 				return err
 			}
-			return tx.WithContext(ctx).Model(&model.Account{}).
-				Where("user_id = ? AND fixed_asset_account_id = ? AND deleted_at IS NULL", userID, a.ID).
-				Update("fixed_asset_account_id", nil).Error
+			return clearFixedAssetLinks(ctx, tx, userID, a.ID)
 		})
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
@@ -962,9 +960,7 @@ func (s *AccountService) SoftDelete(ctx context.Context, userID, id int64) error
 		// without changing whether they count as secured. Both changes share
 		// one receipt so undo restores the link (#1243).
 		if a.AccountType == "fixed_asset" {
-			if err := tx.WithContext(ctx).Model(&model.Account{}).
-				Where("user_id = ? AND fixed_asset_account_id = ? AND deleted_at IS NULL", userID, id).
-				Update("fixed_asset_account_id", nil).Error; err != nil {
+			if err := clearFixedAssetLinks(ctx, tx, userID, id); err != nil {
 				return err
 			}
 		}
@@ -997,6 +993,24 @@ func (s *AccountService) validateFixedAssetLink(ctx context.Context, userID, tar
 		return ErrInvalidFixedAssetLink
 	}
 	return nil
+}
+
+// clearFixedAssetLinks hands every loan, payment and split line that points at
+// a fixed asset back to "not added here" in the same transaction (#1243).
+func clearFixedAssetLinks(ctx context.Context, tx *gorm.DB, userID, targetID int64) error {
+	if err := tx.WithContext(ctx).Model(&model.Account{}).
+		Where("user_id = ? AND fixed_asset_account_id = ? AND deleted_at IS NULL", userID, targetID).
+		Update("fixed_asset_account_id", nil).Error; err != nil {
+		return err
+	}
+	if err := tx.WithContext(ctx).Model(&model.Transaction{}).
+		Where("user_id = ? AND fixed_asset_account_id = ? AND deleted_at IS NULL", userID, targetID).
+		Update("fixed_asset_account_id", nil).Error; err != nil {
+		return err
+	}
+	return tx.WithContext(ctx).Model(&model.TransactionSplit{}).
+		Where("user_id = ? AND fixed_asset_account_id = ?", userID, targetID).
+		Update("fixed_asset_account_id", nil).Error
 }
 
 func validate(a *model.Account) error {

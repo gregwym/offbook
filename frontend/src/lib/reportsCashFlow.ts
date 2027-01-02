@@ -53,6 +53,8 @@ export type CashFlowSelection = {
   // Merged parent category union and its components' parent link.
   categoryIDs?: number[]
   parentKey?: string
+  // The choice a child goes back to when its expanded parent closes.
+  parentSelectionKey?: string
   from?: string
   to?: string
 }
@@ -361,16 +363,57 @@ export function cashFlowSankey(
   const left = [...income.own, ...spending.reversed]
   const right = [...spending.own, ...income.reversed]
 
-  // A lender adding interest or fees to what is owed makes an outflow
-  // negative: spending that took no cash, so it comes in on the left.
-  for (const selection of outflowSelections(summary)) {
-    const paid = num(selection.amount)
+  // A negative other outflow runs the other way: loan interest added to what
+  // is owed, or a fixed asset sold or refunded. It is drawn on the left, but
+  // it is not income. Fixed assets opens into one branch per asset and Other
+  // fixed assets, the same way a parent category opens.
+  for (const item of summary.other_outflows ?? []) {
+    const paid = num(item.amount)
     if (paid === 0) continue
-    const side = paid > 0 ? right : left
+    const selection: CashFlowSelection = {
+      key: `outflow:${item.key}`, name: item.name, amount: item.amount, kind: 'outflow',
+      partial: !item.complete, direction: 'principal', groupKey: item.key,
+    }
+    const positive = paid > 0
+    const side = positive ? right : left
+    const shares = item.key === 'fixed_assets' ? (item.shares ?? []).filter((share) => num(share.amount) !== 0) : []
+    const expandable = item.key === 'fixed_assets'
+      && (shares.length > 1 || (shares.length === 1 && shares[0].key !== `${item.key}:other`))
+    const toggleKey = selection.key
+    const open = expandable && expanded.has(toggleKey)
+    const children: SankeyNode[] = []
+    const opposite: SankeyNode[] = []
+    if (open) {
+      for (const share of shares) {
+        const sharePaid = num(share.amount)
+        const refundName = `${share.name} refunds`
+        const key = `outflow:${share.key}`
+        const shareSelection: CashFlowSelection = {
+          key, name: share.name, amount: share.amount, kind: 'outflow', partial: !share.complete,
+          direction: 'principal', groupKey: share.key, parentKey: toggleKey, parentSelectionKey: selection.key,
+        }
+        const child: SankeyNode = {
+          key, name: sharePaid > 0 ? share.name : refundName, amount: absDecimal(share.amount),
+          value: Math.abs(sharePaid), color: outflowColor(item.key), selection: shareSelection,
+          parentRowKey: selection.key,
+        }
+        if ((sharePaid > 0) === positive) children.push(child)
+        else opposite.push(child)
+      }
+    }
+    const negativeName = item.key === 'debt' ? 'Added to loans' : `${item.name} refunds`
     side.push({
-      key: selection.key, name: paid > 0 ? selection.name : 'Added to loans', amount: absDecimal(selection.amount),
-      value: Math.abs(paid), color: outflowColor(selection.groupKey!), selection,
+      key: selection.key,
+      rowKey: selection.key,
+      name: positive ? item.name : negativeName,
+      amount: absDecimal(item.amount),
+      value: open && children.length > 0 ? children.reduce((sum, child) => sum + child.value, 0) : Math.abs(paid),
+      color: outflowColor(item.key),
+      selection,
+      ...(expandable ? { toggleKey, expanded: open } : {}),
+      ...(open && children.length > 0 ? { children } : {}),
     })
+    for (const child of opposite) (num(child.selection.amount) > 0 ? right : left).push(child)
   }
   const net = num(summary.net)
   if (net !== 0) {

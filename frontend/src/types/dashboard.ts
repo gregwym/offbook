@@ -24,6 +24,11 @@ export type DashboardSummary = {
   // Net of loan payment rows in the period; absent when there are none.
   principal_paid?: string
   principal_paid_complete?: boolean
+  // Cash that left without being spending: money into fixed assets and debt
+  // repaid. Net subtracts it (#1243).
+  other_outflows?: OtherOutflow[]
+  // Income less spending and other outflows.
+  net?: string
   // After-tax net worth estimate for a personal book now (#1261).
   after_tax?: AfterTaxSummary
 }
@@ -79,9 +84,26 @@ export type AfterTaxSummary = {
   unknown_cost: AfterTaxUnknown[]
 }
 
+// OtherOutflowShare is one fixed asset's part of the Fixed assets outflow, or
+// the part not attributed to any asset. Shares add up to their parent.
+export type OtherOutflowShare = {
+  key: string
+  asset_id?: number | null
+  name: string
+  amount: string
+  complete: boolean
+}
+
 // OtherOutflow is money out that is not spending: into fixed assets, or debt
-// repaid. Net subtracts it.
-export type OtherOutflow = { key: string; name: string; amount: string; complete: boolean }
+// repaid. Net subtracts it. Fixed assets carries one share per asset and one
+// for Other fixed assets (#1243).
+export type OtherOutflow = {
+  key: string
+  name: string
+  amount: string
+  complete: boolean
+  shares?: OtherOutflowShare[]
+}
 
 export type PrincipalPaidSummary = {
   principal_paid?: string

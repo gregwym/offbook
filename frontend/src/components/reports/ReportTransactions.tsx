@@ -166,13 +166,13 @@ export function ReportTransactions({ scope, report, query, version, name, amount
   const currency = details?.currency ?? report.currency
   const directionName = query.direction === 'spending' ? 'Spending'
     : query.direction === 'income' ? 'Income'
-      : query.direction === 'principal' ? 'Principal paid' : 'Net'
+      : query.direction === 'principal' ? 'Principal and fixed assets' : 'Net'
   const help = query.direction === 'spending'
     ? 'Spending amounts · Refunds subtract'
     : query.direction === 'income'
       ? 'Income amounts · Corrections subtract'
       : query.direction === 'principal'
-        ? 'Loan payment rows · Received (+) less interest, escrow and fees (−)'
+        ? 'Loan principal and fixed asset payments · Refunds subtract'
         : 'Money in (+) and out (−)'
   const range = rangeLabel(query.from, query.to)
   const listed = details && (!household || total > 0) ? ` · ${total} ${total === 1 ? 'transaction' : 'transactions'}` : ''
@@ -193,6 +193,14 @@ export function ReportTransactions({ scope, report, query, version, name, amount
         setFollowed(count && receiptID ? { message: followedText(count), receiptID } : null)
         changed()
       },
+      (err) => setActionError(errMsg(err)),
+    )
+  }
+  const applyFixedAsset = (assetID: number | null) => {
+    if (!tx) return
+    setActionError(null)
+    updateTransaction(tx.id, { fixed_asset_account_id: assetID }).then(
+      () => { changed() },
       (err) => setActionError(errMsg(err)),
     )
   }
@@ -329,6 +337,7 @@ export function ReportTransactions({ scope, report, query, version, name, amount
           category={categoryByID.get(tx.category_id ?? 0)}
           categoryByID={categoryByID}
           onCategoryChange={applyCategory}
+          onFixedAssetChange={applyFixedAsset}
           onNewCategory={canManageCategories
             ? (categoryName) => setAdding({ name: categoryName, apply: (category) => applyCategory(category.id) })
             : undefined}

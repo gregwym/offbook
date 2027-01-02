@@ -10,6 +10,7 @@ const (
 	ReconciliationCategorySlug = "reconciliation"
 	IncomeCategorySlug         = "income"
 	TransferCategorySlug       = "transfer"
+	FixedAssetsCategorySlug    = "fixed-assets"
 
 	// Trades and splits, and what money earns under Income (ADR 0047).
 	InvestmentsCategorySlug     = "investments"
@@ -84,11 +85,18 @@ func (c Category) IsReconciliationCategory() bool {
 }
 
 // IsUncountedCategory reports whether cat is neither income nor spending:
-// Transfer, Investments or a direct subcategory of either. It matches the SQL
-// function txn_in_uncounted_category. parent is cat's resolved parent, nil for
-// a top-level category.
+// Transfer, Investments, Fixed assets or a direct subcategory of one. It
+// matches the SQL function txn_in_uncounted_category. parent is cat's resolved
+// parent, nil for a top-level category.
 func IsUncountedCategory(cat *Category, parent *Category) bool {
-	return inTree(cat, parent, TransferCategorySlug) || inTree(cat, parent, InvestmentsCategorySlug)
+	return inTree(cat, parent, TransferCategorySlug) || inTree(cat, parent, InvestmentsCategorySlug) ||
+		inTree(cat, parent, FixedAssetsCategorySlug)
+}
+
+// IsFixedAssetsCategory reports whether cat is Fixed assets or one of its
+// direct subcategories.
+func IsFixedAssetsCategory(cat *Category, parent *Category) bool {
+	return inTree(cat, parent, FixedAssetsCategorySlug)
 }
 
 // IsIncomeCategory reports whether cat is Income or a direct subcategory. It
@@ -106,7 +114,7 @@ func inTree(cat, parent *Category, slug string) bool {
 // renames them.
 func (c Category) IsRoleCategory() bool {
 	switch c.Slug {
-	case IncomeCategorySlug, TransferCategorySlug, ReconciliationCategorySlug,
+	case IncomeCategorySlug, TransferCategorySlug, FixedAssetsCategorySlug, ReconciliationCategorySlug,
 		InvestmentsCategorySlug, InvestmentBuysCategorySlug, InvestmentSellsCategorySlug, StockSplitsCategorySlug,
 		InterestCategorySlug, DividendsCategorySlug, RewardsCategorySlug:
 		return true

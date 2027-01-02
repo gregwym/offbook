@@ -4,6 +4,9 @@ import type { Category } from '../../types/category'
 import { type CreateTransactionInput, TRANSACTION_SOURCES, type TransactionSource } from '../../types/transaction'
 import { CategoryPicker } from '../CategoryPicker'
 import { ModalShell } from '../ModalShell'
+import { isFixedAssetsCategory } from '../../lib/fixedAssets'
+import { useFixedAssetAccounts } from '../../hooks/useFixedAssetAccounts'
+import { FixedAssetSelect } from './FixedAssetSelect'
 import { errMsg } from '../../lib/errors'
 import { Field } from '../Field'
 import { inputClass } from '../fieldStyles'
@@ -19,6 +22,9 @@ type AddProps = {
 export function AddTransactionModal({ accounts, categories, onClose, onSubmit }: AddProps) {
   const [accountID, setAccountID] = useState<string>(accounts[0] ? String(accounts[0].id) : '')
   const [categoryID, setCategoryID] = useState<string>('')
+  const [fixedAssetID, setFixedAssetID] = useState<string>('')
+  const fixedAssets = useFixedAssetAccounts()
+  const fixedAssetCategory = isFixedAssetsCategory(categories, categoryID === '' ? null : Number(categoryID))
   const [amount, setAmount] = useState('0.00')
   const [description, setDescription] = useState('')
   const [merchant, setMerchant] = useState('')
@@ -46,6 +52,7 @@ export function AddTransactionModal({ accounts, categories, onClose, onSubmit }:
       await onSubmit({
         account_id: Number(accountID),
         category_id: categoryID === '' ? null : Number(categoryID),
+        ...(fixedAssetCategory ? { fixed_asset_account_id: fixedAssetID === '' ? null : Number(fixedAssetID) } : {}),
         amount,
         description: description.trim() || null,
         merchant_name: merchant.trim() || null,
@@ -76,9 +83,22 @@ export function AddTransactionModal({ accounts, categories, onClose, onSubmit }:
             placeholder="Uncategorized"
             categories={categories}
             extras={[{ value: '', label: 'Uncategorized' }]}
-            onChange={setCategoryID}
+            onChange={(value) => {
+              setCategoryID(value)
+              if (!isFixedAssetsCategory(categories, value === '' ? null : Number(value))) setFixedAssetID('')
+            }}
           />
         </Field>
+        {fixedAssetCategory && (
+          <Field label="Fixed asset">
+            <FixedAssetSelect
+              label="Fixed asset"
+              value={fixedAssetID === '' ? null : Number(fixedAssetID)}
+              accounts={fixedAssets}
+              onChange={(id) => setFixedAssetID(id == null ? '' : String(id))}
+            />
+          </Field>
+        )}
         <Field label="Amount (negative = spending)">
           <input className={inputClass} value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
         </Field>
