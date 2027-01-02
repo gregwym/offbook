@@ -389,16 +389,19 @@ func TestHouseholdTransactions_FiltersPaginationTagsAndNoLeak(t *testing.T) {
 		t.Errorf("personal tags = %v", gotPersonal)
 	}
 
-	// Spending lens total only counts listed rows.
+	// Spending lens total counts exactly the listed rows' spending.
 	spend := f.list(t, f.owner, "&spending=true&limit=50")
 	if spend.SpendTotal == nil {
 		t.Fatalf("spending list missing spend_total")
 	}
 	// Visible expenses: ownerFull1 -10 + ownerFull2 -20 + ownerReports1 -30 +
-	// ownerReports2 -40 + partnerFull1 -50 + partnerFull2 -60 = 210.
-	// Only spending-lens rows count; check exact value separately from list rows.
-	if spend.Total == 0 {
-		t.Errorf("spending list unexpectedly empty")
+	// ownerReports2 -40 + partnerFull1 -50 + partnerFull2 -60 = 210. Any
+	// reports-only or private row added here would change the figure.
+	if got, want := decimal.RequireFromString(*spend.SpendTotal), decimal.RequireFromString("210"); !got.Equal(want) {
+		t.Errorf("spending spend_total = %s, want %s (visible accounts only)", got, want)
+	}
+	if spend.Total != 6 {
+		t.Errorf("spending list total = %d, want 6", spend.Total)
 	}
 	rawSpend := f.listBody(t, f.owner, "&spending=true&limit=50")
 	for _, forbidden := range []string{"QUIET", "SECRET", "7777", "8888", "9999"} {
@@ -696,5 +699,63 @@ func TestHouseholdTransactions_OtherEntryPointsUnchanged(t *testing.T) {
 	_ = partnerAccounts
 	if got := personal(); got != personalBefore {
 		t.Errorf("personal transactions changed after household read:\nbefore: %s\nafter: %s", personalBefore, got)
+	}
+}
+
+// TestHouseholdTransactions_SpendTotalFollowsVisibilityChange checks that a
+// lowering share removes that account's spending from the household total on
+// the next read, while the owner's personal spending total stays the same.
+func TestHouseholdTransactions_SpendTotalFollowsVisibilityChange(t *testing.T) {
+	f := newLedgerFixture(t)
+	ctx := t.Context()
+
+	before := f.list(t, f.owner, "&spending=true&limit=50")
+	if before.SpendTotal == nil {
+		t.Fatalf("household spending missing spend_total")
+	}
+	if got, want := decimal.RequireFromString(*before.SpendTotal), decimal.RequireFromString("210"); !got.Equal(want) {
+		t.Fatalf("before change spend_total = %s, want 210", got)
+	}
+
+	personalBefore := f.a.send(t, f.partner, http.MethodGet, "/transactions?spending=true&limit=50", "")
+	if personalBefore.Code != http.StatusOK {
+		t.Fatalf("partner personal spending: HTTP %d %s", personalBefore.Code, personalBefore.Body)
+	}
+	var personal txListResponse
+	if err := json.Unmarshal(personalBefore.Body.Bytes(), &personal); err != nil {
+		t.Fatal(err)
+	}
+	if personal.SpendTotal == nil || !decimal.RequireFromString(*personal.SpendTotal).Equal(decimal.RequireFromString("16775")) {
+		t.Fatalf("partner personal spend_total = %v, want 16775", personal.SpendTotal)
+	}
+
+	if _, err := f.a.households.SetShare(ctx, f.partner, f.accts["partnerFull"].ID, f.home.ID, model.VisibilityReportsOnly); err != nil {
+		t.Fatal(err)
+	}
+	after := f.list(t, f.owner, "&spending=true&limit=50")
+	if after.SpendTotal == nil {
+		t.Fatalf("after change spending missing spend_total")
+	}
+	// partnerFull's -50 and -60 drop out: 10+20+30+40 = 100.
+	if got, want := decimal.RequireFromString(*after.SpendTotal), decimal.RequireFromString("100"); !got.Equal(want) {
+		t.Errorf("after lowering share spend_total = %s, want 100", got)
+	}
+	if after.Total != 4 {
+		t.Errorf("after lowering share spending total = %d, want 4", after.Total)
+	}
+	if after.ReportsOnlyAccounts == nil || *after.ReportsOnlyAccounts != 2 {
+		t.Errorf("after lowering share reports_only_accounts = %v, want 2", after.ReportsOnlyAccounts)
+	}
+
+	personalAfter := f.a.send(t, f.partner, http.MethodGet, "/transactions?spending=true&limit=50", "")
+	if personalAfter.Code != http.StatusOK {
+		t.Fatalf("partner personal spending after change: HTTP %d %s", personalAfter.Code, personalAfter.Body)
+	}
+	var personal2 txListResponse
+	if err := json.Unmarshal(personalAfter.Body.Bytes(), &personal2); err != nil {
+		t.Fatal(err)
+	}
+	if personal2.SpendTotal == nil || !decimal.RequireFromString(*personal2.SpendTotal).Equal(decimal.RequireFromString("16775")) {
+		t.Errorf("personal spend_total after lowering share = %v, want unchanged 16775", personal2.SpendTotal)
 	}
 }

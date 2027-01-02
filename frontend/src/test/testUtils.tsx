@@ -14,7 +14,7 @@ import { useHouseholdStore } from '../store/householdStore'
 import { useReconnectStore } from '../store/reconnectStore'
 import { useRulesStore } from '../store/rulesStore'
 import { useScopeStore } from '../store/scopeStore'
-import { useTransactionsStore, visitedLists } from '../store/transactionsStore'
+import { useHouseholdTransactionsStore, useTransactionsStore, visitedLists } from '../store/transactionsStore'
 import { forgetPlaces } from '../lib/keptScroll'
 import { forgetViews, keepView, type KeptPage } from '../lib/keptViews'
 import { emptyReadCache } from '../lib/readCache'
@@ -83,6 +83,19 @@ export function resetStores() {
     appliedSearch: '',
     page: 0,
     pageSize: 50,
+    reportsOnlyAccounts: 0,
+  })
+  useHouseholdTransactionsStore.setState({
+    transactions: [],
+    total: 0,
+    spendTotal: null,
+    loading: false,
+    error: null,
+    filter: {},
+    appliedSearch: '',
+    page: 0,
+    pageSize: 50,
+    reportsOnlyAccounts: 0,
   })
   useHouseholdStore.setState({ detail: null, error: null })
   useReconnectStore.setState({ waiting: [], expiring: [], closed: [] })

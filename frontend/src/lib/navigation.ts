@@ -39,13 +39,11 @@ export const PERSONAL_NAV: NavItem[] = [
   { key: 'settings',     to: '/settings',      label: 'Settings',     icon: Settings },
 ]
 
-// The household book uses the same tabs. Pages a household has live under
-// /h/*; Accounts, Transactions and Settings stay on their own addresses.
+// The household book uses the same tabs. Every page but Settings has a
+// household address under /h/*; Settings stays on its own address for both.
 export const HOUSEHOLD_NAV: NavItem[] = PERSONAL_NAV.map((item) => ({
   ...item,
-  to: item.key === 'insights' || item.key === 'investments' || item.key === 'reports' || item.key === 'budgets' || item.key === 'goals'
-    ? `/h/${item.key === 'goals' ? 'goals' : item.key}`
-    : item.to,
+  to: item.key === 'settings' ? item.to : `/h/${item.key}`,
 }))
 
 // Settings is the way to reach the reorder control, so it stays last. On a

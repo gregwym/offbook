@@ -13,12 +13,14 @@ export function bookForPath(pathname: string): Scope {
   return pathname === '/h' || pathname.startsWith('/h/') ? SCOPE_HOUSEHOLD : SCOPE_PERSONAL
 }
 
-// Addresses whose page has a book of its own (the five pair surfaces).
-// Accounts, Transactions and Settings pass through without changing the book.
+// Addresses whose page has a book of its own. Settings is the one page for
+// both books, so it passes through without changing the book.
 export function isScopedPath(pathname: string): boolean {
   return [
     '/insights', '/investments', '/reports', '/budgets', '/savings-goals',
+    '/accounts', '/transactions',
     '/h/insights', '/h/investments', '/h/reports', '/h/budgets', '/h/goals', '/h/dashboard',
+    '/h/accounts', '/h/transactions',
   ].includes(pathname)
 }
 
@@ -26,12 +28,14 @@ export function isScopedPath(pathname: string): boolean {
 // each surface on its personal counterpart; surfaces without a personal
 // counterpart fall back to the personal Insights page.
 const HOUSEHOLD_TO_PERSONAL: Record<string, string> = {
+  '/h/accounts': '/accounts',
   '/h/investments': '/investments',
   '/h/insights': '/insights',
   '/h/dashboard': '/insights',
   '/h/budgets': '/budgets',
   '/h/goals': '/savings-goals',
   '/h/reports': '/reports',
+  '/h/transactions': '/transactions',
   '/h/members': '/settings',
   '/h/settings': '/settings',
   '/h/ai': '/settings',
@@ -45,6 +49,8 @@ export function personalPathForHouseholdPath(pathname: string): string {
 // a section with no counterpart in the target book opens the target's
 // Insights page.
 const PERSONAL_TO_HOUSEHOLD: Record<string, string> = {
+  '/accounts': '/h/accounts',
+  '/transactions': '/h/transactions',
   '/investments': '/h/investments',
   '/insights': '/h/insights',
   '/budgets': '/h/budgets',
@@ -72,6 +78,8 @@ export function searchAfterBookSwitch(pathname: string, search: string): string 
     for (const name of ['account', 'panel', 'asset', 'group', 'day', 'kind', 'span']) next.delete(name)
   } else if (personal === '/reports') {
     next.delete('account_id')
+  } else if (personal === '/transactions') {
+    for (const name of ['account_id', 'transaction', 'trade']) next.delete(name)
   } else if (personal === '/budgets') {
     next.delete('budget')
   } else if (personal === '/insights') {

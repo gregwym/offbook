@@ -171,6 +171,8 @@ export type AccountBalance = {
   name: string
   account_type: string
   currency: string
+  // The account's cash asset, used to tell cash amounts from security units.
+  primary_quote_asset_id: number
   balance: string
   // false when the balance leaves out unpriced or unconfirmed holdings.
   complete: boolean

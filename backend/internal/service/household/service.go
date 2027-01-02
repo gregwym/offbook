@@ -476,6 +476,7 @@ func (s *Service) AccountLedger(ctx context.Context, userID, accountID int64, li
 	if err != nil {
 		return nil, fmt.Errorf("read account ledger: %w", err)
 	}
+	book.HideUnlistedFixedAssets(rows)
 	if rows == nil {
 		rows = []model.Transaction{}
 	}

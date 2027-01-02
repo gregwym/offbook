@@ -1,4 +1,5 @@
 import { apiClient, type ApiItem, type ApiList } from './client'
+import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 import type {
   BulkEditAction,
   BulkEditResult,
@@ -42,8 +43,17 @@ export type TransactionListFilter = {
 
 export async function listTransactions(
   f: TransactionListFilter = {},
-): Promise<{ items: Transaction[]; total: number; spend_total?: string; spend_currency?: string; spend_complete?: boolean }> {
+  scope: Scope = SCOPE_PERSONAL,
+): Promise<{
+  items: Transaction[]
+  total: number
+  spend_total?: string
+  spend_currency?: string
+  spend_complete?: boolean
+  reports_only_accounts?: number
+}> {
   const params: Record<string, string | number> = {}
+  if (scope === SCOPE_HOUSEHOLD) params.scope = scope
   if (f.account_id !== undefined) params.account_id = f.account_id
   if (f.transaction_id !== undefined) params.transaction_id = f.transaction_id
   if (f.asset_id !== undefined) params.asset_id = f.asset_id
@@ -64,13 +74,27 @@ export async function listTransactions(
   if (f.limit !== undefined) params.limit = f.limit
   if (f.offset !== undefined) params.offset = f.offset
 
-  const res = await apiClient.get<ApiList<Transaction> & { spend_total?: string; spend_currency?: string; spend_complete?: boolean }>('/transactions', { params })
-  return { items: res.data.data, total: res.data.total, spend_total: res.data.spend_total, spend_currency: res.data.spend_currency, spend_complete: res.data.spend_complete }
+  const res = await apiClient.get<ApiList<Transaction> & {
+    spend_total?: string
+    spend_currency?: string
+    spend_complete?: boolean
+    reports_only_accounts?: number
+  }>('/transactions', { params })
+  return {
+    items: res.data.data,
+    total: res.data.total,
+    spend_total: res.data.spend_total,
+    spend_currency: res.data.spend_currency,
+    spend_complete: res.data.spend_complete,
+    reports_only_accounts: res.data.reports_only_accounts,
+  }
 }
 
-// listTransactionTags returns the user's tags with row counts (#544).
-export async function listTransactionTags(): Promise<TagCount[]> {
-  const res = await apiClient.get<ApiList<TagCount>>('/transactions/tags')
+// listTransactionTags returns the book's tags with row counts (#544).
+export async function listTransactionTags(scope: Scope = SCOPE_PERSONAL): Promise<TagCount[]> {
+  const res = await apiClient.get<ApiList<TagCount>>('/transactions/tags', {
+    params: scope === SCOPE_HOUSEHOLD ? { scope } : undefined,
+  })
   return res.data.data
 }
 

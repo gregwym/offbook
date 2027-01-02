@@ -4,11 +4,12 @@ import type { TransactionFilters } from '../../hooks/useTransactionFilters'
 const button = 'btn mt-3'
 
 // EmptyTransactions says why a loaded list shows no rows, and what to do next.
-export function EmptyTransactions({ filters, total, scope, hasAccounts, onShowPage }: {
+export function EmptyTransactions({ filters, total, scope, hasAccounts, household = false, onShowPage }: {
   filters: TransactionFilters
   total: number
   scope?: 'account' | 'asset'
   hasAccounts: boolean
+  household?: boolean
   onShowPage: () => void
 }) {
   if (total > 0) {
@@ -45,6 +46,9 @@ export function EmptyTransactions({ filters, total, scope, hasAccounts, onShowPa
     )
   }
   if (scope) return <div className="text-body">No transactions for this {scope} yet.</div>
+  if (household) {
+    return <div className="text-body">{hasAccounts ? 'No transactions in your household yet.' : 'No shared accounts yet.'}</div>
+  }
   return (
     <>
       <div className="text-body">No transactions yet.</div>

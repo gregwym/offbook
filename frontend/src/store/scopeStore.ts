@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { getScope, setScope as apiSetScope } from '../api/scope'
 import { keepStore } from '../lib/deviceCopy'
+import { forgetAccountFilters } from '../lib/keptViews'
 import { useAuthStore } from './authStore'
 import { SCOPE_PERSONAL, type Scope, type ScopeView } from '../types/scope'
 
@@ -18,7 +19,7 @@ type ScopeState = {
   earlier: boolean
   loading: boolean
   error: string | null
-  hydrate: () => Promise<void>
+  hydrate: (routeBook?: Scope) => Promise<void>
   // Shows `scope` at once and saves the choice in the background. Later
   // switches win over earlier answers; a failed save leaves the page on the
   // chosen book and is tried again on the next switch.
@@ -44,10 +45,10 @@ const nothing = {
   error: null,
 }
 
-export const useScopeStore = create<ScopeState>((set) => ({
+export const useScopeStore = create<ScopeState>((set, get) => ({
   ...nothing,
 
-  hydrate: () => {
+  hydrate: (routeBook) => {
     if (hydrateRequest) return hydrateRequest
     const version = choiceVersion
     set({ loading: true, error: null })
@@ -68,8 +69,11 @@ export const useScopeStore = create<ScopeState>((set) => ({
           }
           // A refresh keeps the book this device was showing (for example
           // through Accounts on the way back from a personal link), even when
-          // the server's saved preference is the other one.
-          const active = s.hydrated ? s.active : view.active
+          // the server's saved preference is the other one. Without a copy
+          // from an earlier visit, the page's own address decides the first
+          // book, so opening a personal link does not look like a switch.
+          const active = s.hydrated ? s.active : (routeBook ?? view.active)
+          if (active !== s.active) forgetAccountFilters(useAuthStore.getState().user?.id)
           return {
             active,
             preferred: view.active,
@@ -95,6 +99,9 @@ export const useScopeStore = create<ScopeState>((set) => ({
 
   setScope: async (scope) => {
     const version = ++choiceVersion
+    // Remembered account filters belong to the book being left, whichever
+    // entry led here: header switch, deep link, history back or removal.
+    if (get().active !== scope) forgetAccountFilters(useAuthStore.getState().user?.id)
     // Show the chosen book at once; the save is only remembered for later.
     set({ active: scope, preferred: scope, error: null, loading: false })
     try {
@@ -118,8 +125,13 @@ export const useScopeStore = create<ScopeState>((set) => ({
   },
 
   // Page code reads scopeStore.active; AppShell flips it when the URL's book
-  // changes (history, direct links). This never calls the API.
-  syncActive: (scope) => set({ active: scope }),
+  // changes (history, direct links, removal from a household). This never
+  // calls the API. The book change is the one shared place that forgets the
+  // other book's remembered account filters.
+  syncActive: (scope) => {
+    if (get().active !== scope) forgetAccountFilters(useAuthStore.getState().user?.id)
+    set({ active: scope })
+  },
 }))
 
 // The next user in this tab may belong to another household, or none.

@@ -35,16 +35,22 @@ type RowProps = {
   // A household member reads a shared account's ledger without any of the
   // edit controls or the detail drawer: text only.
   readOnly?: boolean
+  // A family member's row in the household list: view-only, but it opens the
+  // read-only drawer.
+  locked?: boolean
+  // Whose transaction this is in the household view ("You" or a family member).
+  owner?: string
 }
 
 // TransactionRow shows one transaction and the two edits made most often: its
 // category and its selection. Everything else is in the drawer it opens.
-export function TransactionRow({ tx, focused, account, showAccount, selecting, asset, categories, category, selected, search, onSelect, onCategoryChange, onNewCategory, onSplit, onTagClick, onOpen, readOnly = false }: RowProps) {
+export function TransactionRow({ tx, focused, account, showAccount, selecting, asset, categories, category, selected, search, onSelect, onCategoryChange, onNewCategory, onSplit, onTagClick, onOpen, readOnly = false, locked = false, owner }: RowProps) {
   const view = transactionView({ tx, account, asset, category })
   const { label, hidden } = view
   const accountName = account?.name ?? `#${tx.account_id}`
   const note = tx.notes?.trim()
-  const selectable = tx.kind === 'flow' || tx.kind === undefined
+  const selectable = (tx.kind === 'flow' || tx.kind === undefined) && !locked
+  const editable = !readOnly && !locked
   const { titleRef, shownTitle } = useSearchTitle(view.name, search)
   const snippets = txMatchSnippets(tx, search, shownTitle)
   const place = selecting ? 1 : 0
@@ -77,9 +83,10 @@ export function TransactionRow({ tx, focused, account, showAccount, selecting, a
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-sub">
             <DateDisplay value={tx.transaction_date} />
             {showAccount && <span className="inline min-w-0 wrap-anywhere @4xl:hidden" title={accountName}>· {accountName}</span>}
+            {owner && <span className="inline min-w-0 wrap-anywhere">· {owner}</span>}
             {view.flags.map((flag) => <span key={flag.text} className={`badge ${flag.look}`}>{flag.text}</span>)}
             {note && <span className="inline-flex text-warn" title={note}><StickyNote size={13} aria-hidden="true" /><span className="sr-only">Note: {note}</span></span>}
-            {(tx.tags ?? []).map((name) => readOnly ? (
+            {(tx.tags ?? []).map((name) => !editable ? (
               <span key={name} className="badge badge-accent relative z-1 max-w-full">
                 <Tag size={10} aria-hidden="true" className="shrink-0" />
                 <span className="truncate">{name}</span>
@@ -102,7 +109,7 @@ export function TransactionRow({ tx, focused, account, showAccount, selecting, a
         </div>
       </div>
       <div role="cell" className={`relative z-1 min-w-0 has-[[role=listbox]]:z-20 ${PLACE.category[place]}`}>
-        {readOnly ? (
+        {!editable ? (
           <span className="text-xs text-sub">
             {view.splits > 0 ? `Split · ${view.splits} categories` : category?.name ?? 'Uncategorized'}
           </span>

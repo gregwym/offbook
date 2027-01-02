@@ -1,6 +1,10 @@
 package repository
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+)
 
 // Book is what one report or plan covers: a person's own finances, or the
 // part a household shares. The same queries serve both. They differ only in
@@ -19,12 +23,15 @@ type Book struct {
 	ReadOnly bool
 	// Shared is true for a household book.
 	Shared bool
+	// ReaderID is the member reading a household book. Their own transactions
+	// keep their own fixed asset links; another member's unshared links hide.
+	ReaderID int64
 }
 
 // PersonalBook covers everything one person owns and does not hide.
 func PersonalBook(userID int64) Book {
 	own := ShownAccounts(userID)
-	return Book{Plans: UserOwner(userID), CurrencyOf: userID, Balances: own, Listed: own}
+	return Book{Plans: UserOwner(userID), CurrencyOf: userID, Balances: own, Listed: own, ReaderID: userID}
 }
 
 // Counts reports whether the account's numbers count in the book.
@@ -51,6 +58,32 @@ func (b Book) ReportsOnlyAccounts() AccountSet {
 		}
 	}
 	return AccountSet{ids: ids}
+}
+
+// HideUnlistedFixedAssets removes another member's payment's or split line's
+// fixed asset link when the book does not list that asset account, so a
+// household read never names or numbers their unshared asset. The reader's
+// own rows, and every row of a personal book, keep their links.
+func (b Book) HideUnlistedFixedAssets(rows []model.Transaction) {
+	if !b.Shared {
+		return
+	}
+	listed := func(id *int64) *int64 {
+		if id == nil || b.Lists(*id) {
+			return id
+		}
+		return nil
+	}
+	for i := range rows {
+		// The reader's own rows keep their own asset links (personal behavior).
+		if b.ReaderID != 0 && rows[i].UserID == b.ReaderID {
+			continue
+		}
+		rows[i].FixedAssetAccountID = listed(rows[i].FixedAssetAccountID)
+		for j := range rows[i].Splits {
+			rows[i].Splits[j].FixedAssetAccountID = listed(rows[i].Splits[j].FixedAssetAccountID)
+		}
+	}
 }
 
 // ReportsOnlyCount is how many shared accounts are not listed. It is zero for
