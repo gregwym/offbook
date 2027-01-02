@@ -481,10 +481,13 @@ func TestFixedAsset_AttachingExistingLoanKeepsPastOutflowsAndNet(t *testing.T) {
 		t.Fatal(err)
 	}
 	if v, ok := kindOf(beforeAlloc, model.AllocationKindFixedAssets); !ok || !fdec(v.Value).Equal(fdec("500000")) {
-		t.Errorf("before linking Fixed assets = %+v (%v), want 500000 (home; unlinked loan stays in Cash)", v, ok)
+		t.Errorf("before linking Fixed assets = %+v (%v), want 500000 (home)", v, ok)
 	}
-	if v, ok := kindOf(beforeAlloc, "fiat"); !ok || !fdec(v.Value).Equal(fdec("-289100")) {
-		t.Errorf("before linking Cash = %+v (%v), want -289100 (10000 - 299100)", v, ok)
+	if v, ok := kindOf(beforeAlloc, "fiat"); !ok || !fdec(v.Value).Equal(fdec("10000")) {
+		t.Errorf("before linking Cash = %+v (%v), want 10000", v, ok)
+	}
+	if v, ok := kindOf(beforeAlloc, model.AllocationKindDebt); !ok || !fdec(v.Value).Equal(fdec("-299100")) {
+		t.Errorf("before linking Debt = %+v (%v), want -299100 (unlinked loan)", v, ok)
 	}
 
 	if _, err := e.accounts.Update(ctx, e.uid, mortgage.ID, service.UpdateAccountInput{FixedAssetAccountID: &home.ID}); err != nil {
@@ -580,8 +583,11 @@ func TestFixedAsset_MovingUnsecuredLoanMovesPastPrincipalAndAllocation(t *testin
 	if v, ok := kindOf(beforeAlloc, model.AllocationKindFixedAssets); !ok || !fdec(v.Value).Equal(fdec("500000")) {
 		t.Errorf("before linking Fixed assets = %+v (%v), want 500000", v, ok)
 	}
-	if v, ok := kindOf(beforeAlloc, "fiat"); !ok || !fdec(v.Value).Equal(fdec("-339100")) {
-		t.Errorf("before linking Cash = %+v (%v), want -339100 (10000 - 299100 - 50000)", v, ok)
+	if v, ok := kindOf(beforeAlloc, "fiat"); !ok || !fdec(v.Value).Equal(fdec("10000")) {
+		t.Errorf("before linking Cash = %+v (%v), want 10000", v, ok)
+	}
+	if v, ok := kindOf(beforeAlloc, model.AllocationKindDebt); !ok || !fdec(v.Value).Equal(fdec("-349100")) {
+		t.Errorf("before linking Debt = %+v (%v), want -349100 (299100 + 50000 loans)", v, ok)
 	}
 
 	if _, err := e.accounts.Update(ctx, e.uid, student.ID, service.UpdateAccountInput{FixedAssetAccountID: &home.ID}); err != nil {
@@ -629,8 +635,11 @@ func TestFixedAsset_MovingUnsecuredLoanMovesPastPrincipalAndAllocation(t *testin
 	if v, ok := kindOf(afterAlloc, model.AllocationKindFixedAssets); !ok || !fdec(v.Value).Equal(fdec("200900")) {
 		t.Errorf("after linking Fixed assets = %+v, want 200900", v)
 	}
-	if v, ok := kindOf(afterAlloc, "fiat"); !ok || !fdec(v.Value).Equal(fdec("-40000")) {
-		t.Errorf("after linking Cash = %+v, want -40000 (10000 - 50000 unattached)", v)
+	if v, ok := kindOf(afterAlloc, "fiat"); !ok || !fdec(v.Value).Equal(fdec("10000")) {
+		t.Errorf("after linking Cash = %+v, want 10000", v)
+	}
+	if v, ok := kindOf(afterAlloc, model.AllocationKindDebt); !ok || !fdec(v.Value).Equal(fdec("-50000")) {
+		t.Errorf("after linking Debt = %+v, want -50000 (unattached loan)", v)
 	}
 	var beforeTotal, afterTotal decimal.Decimal
 	for _, v := range beforeAlloc {
