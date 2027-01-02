@@ -236,11 +236,12 @@ var digitGroups = regexp.MustCompile(`\d+`)
 
 // contracts are the lines that trade an option or another contract on the
 // security whose symbol they print. For a security, units times the price is the
-// money. A contract is for 100 units and priced per unit, so its money is 100
-// times that, and its text prints an expiry date and a strike price. The price
-// is the column that fits the money on most lines, whatever its heading. A line
-// whose money any column explains without the 100 trades the security. The second
-// result is the lines whose units times that price are their money.
+// money, or differs from the money by the fee printed on the same line. A
+// contract is for 100 units and priced per unit, so its money is 100 times that,
+// and its text prints an expiry date and a strike price. The price is the column
+// that fits the money on most lines, whatever its heading. A line whose money any
+// column explains without the 100 trades the security. The second result is the
+// lines whose units times that price are their money, within the printed fee.
 func (f fieldIndex) contracts(records []csvRecord, width int) (contracts, atPrice map[int]bool) {
 	atPrice = map[int]bool{}
 	if f.units < 0 {
@@ -251,11 +252,50 @@ func (f fieldIndex) contracts(records []csvRecord, width int) (contracts, atPric
 	within := func(v decimal.Decimal, low, high float64) bool {
 		return v.GreaterThan(decimal.NewFromFloat(low)) && v.LessThan(decimal.NewFromFloat(high))
 	}
+	// The subtotal and the fee are each rounded to cents, so their sum can
+	// differ from the money by two cents.
+	slack := cent.Mul(decimal.NewFromInt(2))
+	// explains reports whether the printed fee accounts for the gap between the
+	// value of the units and the money of the line. The fee has to be smaller
+	// than that value: money that only matches the fee itself is no value.
+	explains := func(cost, cash, fee decimal.Decimal) bool {
+		if !cost.GreaterThan(fee) {
+			return false
+		}
+		return cash.Sub(cost).Abs().Sub(fee).Abs().LessThanOrEqual(slack)
+	}
 	out, names, plain := map[int]bool{}, map[string]bool{}, map[int]bool{}
 	var found []csvRecord
 	for column := range width {
 		if f.uses(column) {
 			continue
+		}
+		// A column whose number explains the gap on most lines where it has a
+		// value can be the fee of the file. A balance that happens to match on
+		// one line cannot.
+		var fees []int
+		for feeCol := range width {
+			if feeCol == column || f.uses(feeCol) {
+				continue
+			}
+			holds, valued := 0, 0
+			for _, r := range records {
+				fee, err := parseAmount(field(r.fields, feeCol))
+				if err != nil {
+					continue
+				}
+				cost, cash := size(field(r.fields, f.units)).Mul(size(field(r.fields, column))), size(f.cash(r.fields))
+				if cost.IsZero() || cash.IsZero() {
+					continue
+				}
+				valued++
+				if explains(cost, cash, fee.Abs()) {
+					holds++
+				}
+			}
+			if holds > 0 && holds*2 > valued {
+				fees = append(fees, feeCol)
+			}
 		}
 		other := 0
 		var fits, priced []csvRecord
@@ -271,7 +311,19 @@ func (f fieldIndex) contracts(records []csvRecord, width int) (contracts, atPric
 			case within(times, 80, 125) && len(digitGroups.FindAllString(text(r), 2)) == 2:
 				priced = append(priced, r)
 			default:
-				other++
+				explained := false
+				for _, feeCol := range fees {
+					if fee, err := parseAmount(field(r.fields, feeCol)); err == nil && explains(cost, cash, fee.Abs()) {
+						explained = true
+						break
+					}
+				}
+				if explained {
+					plain[r.line] = true
+					fits = append(fits, r)
+				} else {
+					other++
+				}
 			}
 		}
 		if len(fits)+len(priced) > other {
